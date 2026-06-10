@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <style>
+        /* Global styles for the body */
+        body {
+            display: flex;
+            justify-content: center;
+            align-items: flex-start; /* Align to the top, not center vertically */
+            min-height: 100vh;
+            margin: 0;
+            background-color: #111115;
+            padding: 20px;
+            box-sizing: border-box;
+        }
+        /* Main container for the simulation and controls */
+        .container {
+            display: flex;
+            flex-direction: row; /* Canvas panel and controls side-by-side */
+            align-items: flex-start; /* Align content to the top */
+            justify-content: center;
+            background-color: #1e1e24;
+            color: #ffffff;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            padding: 20px;
+            border-radius: 12px;
+            box-shadow: 0 8px 16px rgba(0,0,0,0.3);
+            max-width: 900px;
+            gap: 20px; /* Space between canvas panel and controls */
+        }
+        /* Panel to hold both canvases, stacked vertically */
+        .canvas-panel {
+            display: flex;
+            flex-direction: column;
+            gap: 10px; /* Space between the two canvases */
+        }
+        /* Styling for both canvas elements */
+        canvas {
+            background-color: #111115;
+            border-radius: 8px;
+            box-shadow: inset 0 0 10px rgba(0,0,0,0.5);
+            flex-shrink: 0;
+        }
+        /* Styling for the controls panel */
+        .controls {
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+            width: 100%;
+            max-width: 260px;
+        }
+        /* Styling for individual control groups (label + slider) */
+        .control-group {
+            display: flex;
+            flex-direction: column;
+        }
+        label {
+            font-size: 14px;
+            margin-bottom: 5px;
+            color: #a0a0b0;
+        }
+        /* Styling for the automation mode select dropdown */
+        select {
+            background-color: #2b3a4a;
+            color: #00e5ff;
+            border: 2px solid #00e5ff;
+            padding: 10px;
+            border-radius: 5px;
+            font-size: 14px;
+            font-weight: bold;
+            cursor: pointer;
+            outline: none;
+            width: 100%;
+        }
+        select:disabled {
+            background-color: #1a1a20;
+            border-color: #444;
+            color: #666;
+        }
+        /* Styling for range input sliders */
+        input[type=range] {
+            width: 100%;
+            cursor: pointer;
+        }
+        /* Styling for displaying current slider values */
+        .value-display {
+            font-weight: bold;
+            color: #4dabf7;
+        }
+        /* Styling for buttons */
+        button {
+            background-color: #4dabf7;
+            color: white;
+            border: none;
+            padding: 10px 15px;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 15px;
+            transition: background-color 0.2s;
+            width: 100%;
+        }
+        button:hover {
+            background-color: #368fdf;
+        }
+        /* Responsive adjustments for smaller screens */
+        @media (max-width: 800px) {
+            .container {
+                flex-direction: column;
+                align-items: center;
+            }
+            .controls {
+                max-width: 100%;
+            }
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <div class="canvas-panel">
+        <canvas id="canvas" width="600" height="500"></canvas>
+        <canvas id="energyCanvas" width="600" height="150"></canvas> <!-- New canvas for energy plot -->
+    </div>
+
+    <div class="controls">
+        <div class="control-group">
+            <label>Automation Mode:</label>
+            <select id="automationMode">
+                <option value="off">🤖 Program: OFF (Manual)</option>
+                <option value="aggressive">⚡ Aggressive Damping (Chunky)</option>
+                <option value="smooth">🌊 Smooth Damping (Proportional)</option>
+            </select>
+        </div>
+
+        <hr style="border-color:#333; width:100%; margin: 5px 0;">
+
+        <div class="control-group">
+            <label>Gravity ($g$): <span id="gVal" class="value-display">9.81</span> m/s²</label>
+            <input type="range" id="gSlider" min="1" max="25" value="9.81" step="0.1">
+        </div>
+        <div class="control-group">
+            <label>Trail Length: <span id="trailVal" class="value-display">150</span></label>
+            <input type="range" id="trailSlider" min="0" max="500" value="150" step="10">
+        </div>
+        <div class="control-group" id="targetLengthGroup">
+            <label>Target Length ($L$): <span id="l_mVal" class="value-display">1.5</span> m</label>
+            <input type="range" id="l_mSlider" min="0.5" max="2.5" value="1.5" step="0.05">
+        </div>
+        <div class="control-group">
+            <label>Mass ($m$): <span id="mVal" class="value-display">15</span> kg</label>
+            <input type="range" id="mSlider" min="5" max="50" value="15" step="1">
+        </div>
+        <div class="control-group">
+            <label>Initial Angle (deg): <span id="thDegVal" class="value-display">60</span>°</label>
+            <input type="range" id="thDegSlider" min="0" max="180" value="60" step="1">
+        </div>
+        <button id="resetButton">Reset Simulation</button>
+    </div>
+</div>
+
+<script>
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+
+    const energyCanvas = document.getElementById('energyCanvas');
+    const energyCtx = energyCanvas.getContext('2d');
+
+    const cx = canvas.width / 2;
+    const cy = 80;
+
+    let initialThDeg = 60;
+
+    let state = {
+        th: initialThDeg * Math.PI / 180,
+        w: 0
+    };
+
+    let g = 9.81;
+    let targetLength = 1.5;
+    let currentLength = 1.5;
+    let lDot = 0;
+    let m = 15;
+    let maxTrail = 150;
+
+    // Limits for Automation Profiles
+    const BASE_L = 1.5;       // Natural resting length for smooth mode
+    const MIN_DAMP_L = 0.7;
+    const MAX_DAMP_L = 2.3;
+
+    let trail = [];
+    let lastTime = 0;
+    let animationFrameId = null;
+
+    const METERS_TO_PIXELS = 140;
+
+    const modeSelect = document.getElementById('automationMode');
+    const lSlider = document.getElementById('l_mSlider');
+    const lDisplay = document.getElementById('l_mVal');
+
+    // Energy plotting variables
+    const MAX_ENERGY_HISTORY_SECONDS = 20; // Show last 20 seconds
+    let energyHistory = []; // Stores {time: t, totalEnergy: te}
+    let elapsedTime = 0;
+
+    modeSelect.addEventListener('change', (e) => {
+        if(e.target.value === 'off') {
+            lSlider.disabled = false;
+            modeSelect.style.color = "#00e5ff";
+            modeSelect.style.borderColor = "#00e5ff";
+        } else if(e.target.value === 'aggressive') {
+            lSlider.disabled = true;
+            modeSelect.style.color = "#ff9100";
+            modeSelect.style.borderColor = "#ff9100";
+        } else if(e.target.value === 'smooth') {
+            lSlider.disabled = true;
+            modeSelect.style.color = "#4dedf7";
+            modeSelect.style.borderColor = "#4dedf7";
+        }
+    });
+
+    const sliders = {
+        g: { element: document.getElementById('gSlider'), display: document.getElementById('gVal'), update: (v) => g = parseFloat(v) },
+        trail: { element: document.getElementById('trailSlider'), display: document.getElementById('trailVal'), update: (v) => maxTrail = parseInt(v) },
+        l_m: { element: lSlider, display: lDisplay, update: (v) => targetLength = parseFloat(v) },
+        m: { element: document.getElementById('mSlider'), display: document.getElementById('mVal'), update: (v) => m = parseFloat(v) },
+        thDeg: { element: document.getElementById('thDegSlider'), display: document.getElementById('thDegVal'), update: (v) => { initialThDeg = parseFloat(v); resetSimulation(); } }
+    };
+
+    Object.keys(sliders).forEach(key => {
+        sliders[key].element.addEventListener('input', (e) => {
+            sliders[key].display.innerText = e.target.value;
+            sliders[key].update(e.target.value);
+        });
+    });
+
+    document.getElementById('resetButton').addEventListener('click', resetSimulation);
+
+    function resetSimulation() {
+        state = {
+            th: initialThDeg * Math.PI / 180,
+            w: 0
+        };
+        trail = [];
+        lastTime = 0;
+        elapsedTime = 0; // Reset elapsed time for energy plot
+        energyHistory = []; // Clear energy history
+        if(modeSelect.value === 'off') {
+            targetLength = parseFloat(lSlider.value);
+        } else {
+            targetLength = BASE_L;
+        }
+    }
+
+    function getDerivatives(th, w, l, l_dot) {
+        let dTh = w;
+        let dW = (-g * Math.sin(th) - 2 * l_dot * w) / l;
+        return { dTh: dTh, dW: dW };
+    }
+
+    function rk4Step(dt) {
+        let s = state;
+        let k1 = getDerivatives(s.th, s.w, currentLength, lDot);
+        let k2 = getDerivatives(s.th + k1.dTh * dt / 2, s.w + k1.dW * dt / 2, currentLength, lDot);
+        let k3 = getDerivatives(s.th + k2.dTh * dt / 2, s.w + k2.dW * dt / 2, currentLength, lDot);
+        let k4 = getDerivatives(s.th + k3.dTh * dt, s.w + k3.dW * dt, currentLength, lDot);
+
+        state.th += (dt / 6) * (k1.dTh + 2 * k2.dTh + 2 * k3.dTh + k4.dTh);
+        state.w  += (dt / 6) * (k1.dW + 2 * k2.dW + 2 * k3.dW + k4.dW);
+    }
+
+    function calculateEnergy() {
+        // Kinetic Energy: 0.5 * m * v^2, where v = l * omega
+        let ke = 0.5 * m * (currentLength * state.w) * (currentLength * state.w);
+
+        // Potential Energy: m * g * h, relative to the lowest point of swing
+        // The lowest point is when th = 0, so h = currentLength * (1 - cos(th))
+        let pe = m * g * currentLength * (1 - Math.cos(state.th));
+
+        return { ke: ke, pe: pe, te: ke + pe };
+    }
+
+    function drawEnergyPlot(history, ctx) {
+        ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+
+        if (history.length < 2) return; // Need at least two points to draw a line
+
+        const padding = 20;
+        const plotWidth = ctx.canvas.width - 2 * padding;
+        const plotHeight = ctx.canvas.height - 2 * padding;
+
+        // Find min/max energy values for scaling
+        let minE = history[0].totalEnergy;
+        let maxE = history[0].totalEnergy;
+        for (let i = 0; i < history.length; i++) {
+            if (history[i].totalEnergy < minE) minE = history[i].totalEnergy;
+            if (history[i].totalEnergy > maxE) maxE = history[i].totalEnergy;
+        }
+
+        // Add some buffer to min/max energy for better visualization
+        minE = minE * 0.95; // 5% below min
+        maxE = maxE * 1.05; // 5% above max
+
+        const energyRange = maxE - minE;
+        if (energyRange === 0) return; // Avoid division by zero if energy is constant
+
+        // Draw axes and labels (simplified)
+        ctx.strokeStyle = '#555565';
+        ctx.lineWidth = 1;
+        ctx.font = '10px Arial';
+        ctx.fillStyle = '#a0a0b0';
+
+        // Y-axis (Energy)
+        ctx.beginPath();
+        ctx.moveTo(padding, padding);
+        ctx.lineTo(padding, padding + plotHeight);
+        ctx.stroke();
+        ctx.fillText(maxE.toFixed(1), padding - 15, padding + 5);
+        ctx.fillText(minE.toFixed(1), padding - 15, padding + plotHeight - 5);
+
+        // X-axis (Time)
+        ctx.beginPath();
+        ctx.moveTo(padding, padding + plotHeight);
+        ctx.lineTo(padding + plotWidth, padding + plotHeight);
+        ctx.stroke();
+        ctx.fillText('-' + MAX_ENERGY_HISTORY_SECONDS + 's', padding - 15, padding + plotHeight + 15);
+        ctx.fillText('0s', padding + plotWidth - 5, padding + plotHeight + 15);
+
+        // Draw the energy curve
+        ctx.beginPath();
+        ctx.strokeStyle = '#00e5ff';
+        ctx.lineWidth = 2;
+
+        for (let i = 0; i < history.length; i++) {
+            const timeFraction = (history[i].time - (elapsedTime - MAX_ENERGY_HISTORY_SECONDS)) / MAX_ENERGY_HISTORY_SECONDS;
+            const x = padding + timeFraction * plotWidth;
+            const y = padding + plotHeight - ((history[i].totalEnergy - minE) / energyRange) * plotHeight;
+
+            if (i === 0) {
+                ctx.moveTo(x, y);
+            } else {
+                ctx.lineTo(x, y);
+            }
+        }
+        ctx.stroke();
+    }
+
+    function startAnimation() { if (!animationFrameId) animationFrameId = requestAnimationFrame(loop); }
+    function stopAnimation() { if (animationFrameId) { cancelAnimationFrame(animationFrameId); animationFrameId = null; } }
+
+    const observer = new IntersectionObserver((entries) => {
+        entries.forEach(entry => { if (entry.isIntersecting) { lastTime = performance.now(); startAnimation(); } else stopAnimation(); });
+    }, { threshold: 0.1 });
+    observer.observe(canvas);
+
+    function loop(currentTime) {
+        let dt = (currentTime - lastTime) / 1000;
+        lastTime = currentTime;
+
+        if (dt > 0.1) dt = 0.1; // Cap dt to prevent jumps after long pauses
+        if (dt <= 0) { animationFrameId = requestAnimationFrame(loop); return; }
+
+        elapsedTime += dt; // Update elapsed time
+
+        // --- AUTOMATION PROFILE ROUTER ---
+        const mode = modeSelect.value;
+        if (mode === 'aggressive') {
+            // Aggressive switch rules
+            if (state.th * state.w > 0) {
+                targetLength = MAX_DAMP_L;
+            } else {
+                targetLength = MIN_DAMP_L;
+            }
+            lSlider.value = targetLength; // Update slider to reflect automated change
+            lDisplay.innerText = targetLength.toFixed(2);
+        }
+        else if (mode === 'smooth') {
+            // Continuous proportional loop: base length + scalar factor * (theta * omega)
+            // Scalar gain (0.45) controls responsiveness without hitting structural boundaries
+            let continuousDelta = 0.45 * (state.th * state.w);
+            targetLength = BASE_L + continuousDelta;
+
+            // Safety bounds clamp
+            if (targetLength < MIN_DAMP_L) targetLength = MIN_DAMP_L;
+            if (targetLength > MAX_DAMP_L) targetLength = MAX_DAMP_L;
+
+            lSlider.value = targetLength; // Update slider to reflect automated change
+            lDisplay.innerText = targetLength.toFixed(2);
+        }
+
+        // Smooth physical adjustment tracking via Lerp
+        let oldLength = currentLength;
+        let winchMotorSpeed = 5.0;
+        currentLength += (targetLength - currentLength) * winchMotorSpeed * dt;
+        lDot = (currentLength - oldLength) / dt;
+
+        rk4Step(dt);
+
+        // Calculate energy and store in history
+        const energies = calculateEnergy();
+        energyHistory.push({ time: elapsedTime, totalEnergy: energies.te });
+
+        // Trim energy history to the last MAX_ENERGY_HISTORY_SECONDS
+        while (energyHistory.length > 0 && (elapsedTime - energyHistory[0].time) > MAX_ENERGY_HISTORY_SECONDS) {
+            energyHistory.shift();
+        }
+
+        let pixelLength = currentLength * METERS_TO_PIXELS;
+        let x = cx + pixelLength * Math.sin(state.th);
+        let y = cy + pixelLength * Math.cos(state.th);
+
+        if (maxTrail > 0) {
+            trail.push({x: x, y: y});
+            while (trail.length > maxTrail) trail.shift();
+        } else trail = [];
+
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        // Draw Trails
+        if (trail.length > 1) {
+            for (let i = 1; i < trail.length; i++) {
+                ctx.beginPath();
+                ctx.moveTo(trail[i-1].x, trail[i-1].y);
+                ctx.lineTo(trail[i].x, trail[i].y);
+                let alpha = i / trail.length;
+                ctx.strokeStyle = `rgba(0, 225, 255, ${alpha * 0.4})`;
+                ctx.lineWidth = 2;
+                ctx.stroke();
+            }
+        }
+
+        // Support Plate
+        ctx.beginPath();
+        ctx.moveTo(cx - 40, cy);
+        ctx.lineTo(cx + 40, cy);
+        ctx.strokeStyle = '#555565';
+        ctx.lineWidth = 6;
+        ctx.stroke();
+
+        // Pendulum Rod
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(x, y);
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+
+        // Pivot base pin
+        ctx.beginPath();
+        ctx.arc(cx, cy, 5, 0, 2 * Math.PI);
+        ctx.fillStyle = '#ffc107';
+        ctx.fill();
+
+        // Mass Bob Color Coding based on mode
+        ctx.beginPath();
+        ctx.arc(x, y, Math.sqrt(m) * 3, 0, 2 * Math.PI);
+        if(mode === 'off') ctx.fillStyle = '#e91e63';
+        else if(mode === 'aggressive') ctx.fillStyle = '#ff9100';
+        else ctx.fillStyle = '#00e5ff';
+        ctx.fill();
+
+        // Draw the energy plot
+        drawEnergyPlot(energyHistory, energyCtx);
+
+        animationFrameId = requestAnimationFrame(loop);
+    }
+</script>
+
+</body>
+</html>
